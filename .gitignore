@@ -1,0 +1,10 @@
+
+
+# td
+.todos/
+node_modules/
+dist/
+target/
+src-tauri/gen/
+.DS_Store
+test-results/

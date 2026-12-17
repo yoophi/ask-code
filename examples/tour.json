@@ -1,0 +1,26 @@
+{
+  "title": "Ask Code 작동 원리",
+  "steps": [
+    {
+      "title": "작업 설명이 화면에 도착하는 과정",
+      "file": "src-tauri/src/bridge.rs",
+      "start": 185,
+      "end": 198,
+      "body": "코딩 에이전트가 **present_explanation**을 호출하면 설명과 코드 위치를 한 묶음으로 받습니다. CLI도 같은 전달 경로를 사용합니다.\n\n```mermaid\nflowchart TB\n  A[코딩 에이전트] -->|MCP| C[설명 수신]\n  B[터미널] -->|CLI| C\n  C --> D{경로와 줄 확인}\n  D -->|통과| E[코드 강조]\n  D -->|통과| F[단계별 설명]\n```\n\n[전달 함수](src-tauri/src/bridge.rs#L148-L170)를 눌러 실제 구현으로 이동해 보세요. 오른쪽 화살표로 다음 단계를 볼 수 있어요."
+    },
+    {
+      "title": "로컬 파일을 읽는 범위",
+      "file": "src-tauri/src/repository.rs",
+      "start": 137,
+      "end": 155,
+      "body": "파일을 열 때마다 선택한 폴더 안의 경로인지 확인합니다. 일반 UTF-8 텍스트만 최대 1 MiB까지 표시합니다.\n\n```mermaid\nflowchart LR\nA[상대 경로] --> B[경로 검사] --> C[텍스트 확인] --> D[Monaco]\n```\n\n코드를 드래그하면 선택한 줄이 질문에 첨부됩니다."
+    },
+    {
+      "title": "ACP로 이어지는 대화",
+      "file": "src-tauri/src/agent.rs",
+      "start": 64,
+      "end": 86,
+      "body": "**Agentic Workbench**가 창에 연결 정보를 발급합니다. 첫 질문을 보낼 때 읽기 전용 세션을 시작하고, 후속 질문은 같은 세션에서 처리합니다.\n\n```mermaid\nsequenceDiagram\n participant A as Ask Code\n participant W as Workbench\n participant C as Codex\n A->>W: 세션 요청\n W->>C: 읽기 전용 설정\n C-->>W: 설정 완료\n W-->>A: 세션 준비\n A->>W: 질문과 선택 코드\n W->>C: ACP 요청\n C-->>W: 응답 조각\n W-->>A: 답변 표시\n```\n\n아래에서 **문법 튜토리얼**을 선택해 Rust 코드에 대해 더 물어볼 수 있습니다."
+    }
+  ]
+}

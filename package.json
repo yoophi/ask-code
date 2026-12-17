@@ -1,0 +1,40 @@
+{
+  "name": "ask-code",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@9.15.5",
+  "scripts": {
+    "dev": "tauri dev --runner cargo-gc",
+    "dev:web": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:app": "tauri build --runner cargo-gc --bundles app",
+    "test": "vitest run --dir src && cargo gc test --manifest-path src-tauri/Cargo.toml",
+    "test:e2e": "pnpm build && (cd vendor/agentic-workspace && CARGO_PROFILE_DEV_DEBUG=0 cargo gc build -p workbench-host --example http_test_host --features test-hooks) && playwright test"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "~2.12.5",
+    "@yoophi/workbench-agent-chat": "workspace:*",
+    "@yoophi/workbench-agent-client": "workspace:*",
+    "@yoophi/workbench-client": "workspace:*",
+    "lucide-react": "^1.17.0",
+    "mermaid": "^11.12.0",
+    "monaco-editor": "0.55.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@tauri-apps/cli": "^2",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "prettier": "^3.6.2",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0",
+    "vitest": "^4"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ask-code": {
+      "command": "./bin/ask-code",
+      "args": ["mcp", "--repo", "."]
+    }
+  }
+}
