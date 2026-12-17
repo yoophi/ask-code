@@ -31,6 +31,9 @@ import 'monaco-editor/esm/vs/basic-languages/ini/ini.contribution.js'
 import 'monaco-editor/esm/vs/basic-languages/dockerfile/dockerfile.contribution.js'
 import 'monaco-editor/esm/vs/basic-languages/graphql/graphql.contribution.js'
 import Worker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
+import type { ViewerSettings } from './Settings'
+import { bindVim } from './vim'
+import { highlightOccurrences } from './occurrences'
 import type { Selection } from './model'
 import { InlineComment, type CommentAnchor, type CommentProps } from './InlineComment'
 
@@ -56,9 +59,15 @@ editor.defineTheme('paper', {
     { token: 'comment', foreground: '748780' },
     { token: 'keyword', foreground: '8151AA' },
     { token: 'string', foreground: '116D5B' },
+    { token: 'identifier', foreground: '263C47' },
+    { token: 'type', foreground: '126886' },
+    { token: 'number', foreground: 'A44B19' },
+    { token: 'delimiter', foreground: '5B6970' },
   ],
   colors: {
     'editor.background': '#fffefa',
+    'editorCursor.foreground': '#086456',
+    'minimap.background': '#f7f9f5',
     'editor.lineHighlightBackground': '#f3f6f4',
     'editor.selectionBackground': '#acdfd4',
     'editor.inactiveSelectionBackground': '#d4ede7',
@@ -74,23 +83,27 @@ function excerpt(model: editor.ITextModel, s: Range): Selection {
   }
 }
 
+// Monaco detects registered languages by file name or shebang unless explicitly overridden.
+function languageFor(path: string, patch?: string) {
+  if (patch) return 'patch'
+  if (/\.(json|jsonc|jsonl)$/i.test(path)) return 'javascript'
+  if (/\.toml$/i.test(path)) return 'ini'
+  if (/\.(pyi|pyx)$/i.test(path)) return 'python'
+}
+
 export default function Viewer({
+  settings,
   doc,
   onSelect,
   ...comment
-}: CommentProps & { onSelect: (s: Selection | null) => void }) {
+}: CommentProps & { settings: ViewerSettings; onSelect: (s: Selection | null) => void }) {
   const [anchor, compose] = useState<CommentAnchor | null>(null)
   const ref = useRef<HTMLDivElement>(null)
+  const instance = useRef<editor.IStandaloneCodeEditor | null>(null)
   useEffect(() => {
     const model = editor.createModel(
       doc.content,
-      doc.hash
-        ? 'patch'
-        : doc.path.endsWith('.json')
-          ? 'javascript'
-          : doc.path.endsWith('.toml')
-            ? 'ini'
-            : undefined,
+      languageFor(doc.path, doc.hash),
       Uri.from({ scheme: 'inmemory', path: '/' + doc.path }),
     )
     const view = editor.create(ref.current!, {
@@ -102,7 +115,7 @@ export default function Viewer({
       lineHeight: 23,
       fontFamily: '"SF Mono", Menlo, monospace',
       automaticLayout: true,
-      minimap: { enabled: false },
+      minimap: { enabled: settings.minimap, size: 'fit', maxColumn: 66, renderCharacters: false },
       scrollBeyondLastLine: false,
       renderWhitespace: 'none',
       lineNumbersMinChars: 4,
@@ -113,10 +126,13 @@ export default function Viewer({
       wordWrap: 'on',
       contextmenu: false,
       scrollbar: { verticalScrollbarSize: 9 },
-      overviewRulerLanes: 0,
+      overviewRulerLanes: 1,
+      selectionHighlight: false,
       stickyScroll: { enabled: false },
       unicodeHighlight: { ambiguousCharacters: false, nonBasicASCII: false },
     })
+    instance.current = view
+    const clearHighlights = highlightOccurrences(view, model)
     const listen = view.onDidChangeCursorSelection(({ selection: s }) => {
       compose(null)
       onSelect(s.isEmpty() ? null : excerpt(model, s))
@@ -162,6 +178,8 @@ export default function Viewer({
       view.revealRangeInCenter(new Range(doc.start, 1, end, model.getLineMaxColumn(end)))
     }
     return () => {
+      instance.current = null
+      clearHighlights()
       up.dispose()
       down.dispose()
       listen.dispose()
@@ -169,6 +187,21 @@ export default function Viewer({
       model.dispose()
     }
   }, [doc, onSelect])
+  useEffect(() => {
+    const view = instance.current!
+    view.updateOptions({ minimap: { enabled: settings.minimap } })
+  }, [doc, settings.minimap])
+  useEffect(() => {
+    const view = instance.current!
+    view.updateOptions({
+      cursorStyle: settings.vim ? 'block' : 'line',
+      renderLineHighlight: settings.vim ? 'all' : 'none',
+      renderLineHighlightOnlyWhenFocus: true,
+    })
+    if (!settings.vim) return
+    if (!document.querySelector('dialog[open]')) view.focus()
+    return bindVim(view, view.getOption(editor.EditorOption.lineHeight))
+  }, [doc, settings.vim])
   return (
     <>
       <div ref={ref} className="viewer" />

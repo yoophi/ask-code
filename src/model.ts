@@ -176,6 +176,23 @@ export const wikiTemplate = [
   '모든 소스 링크는 [이름](저장소상대경로#L시작-L끝) 형식으로 작성하고 실제 줄 번호를 확인하세요. 확인하지 못한 호출부는 추측하지 말고 표시하세요.',
 ].join('\n')
 
+export function wikiRefreshPrompt(doc: Document, title: string) {
+  const question = [
+    '현재 작업 트리를 기준으로 코드 위키를 갱신해 주세요.',
+    '이전 제목과 위치는 탐색 단서로만 사용하세요. ' +
+      JSON.stringify({ title, location: doc.path + range(doc.start, doc.end) }),
+    '파일을 다시 읽고 정의와 호출부, 내부 흐름, 다이어그램, 줄 번호를 모두 재검증해 완전한 문서를 새로 작성하세요.',
+    '첫 번째 소스 링크는 이 파일의 현재 정의 위치로 지정하세요. 대상을 확인할 수 없으면 위키를 작성하지 말고 이유만 답하세요.',
+    wikiTemplate,
+  ].join('\n')
+  return prompt(question, context(doc, null))
+}
+
+export function wikiDefinition(answer: string, path: string, lines: number) {
+  const definition = reference(answer.match(/\]\(([^)]+#L\d+(?:-L?\d+)?)\)/)?.[1] ?? '')
+  if (definition?.path === path && definition.end && definition.end <= lines) return definition
+}
+
 export function documentLink(file: string, href: string): Reference | undefined {
   if (!href || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(href)) return
   const [relative, anchor] = href.split('#')

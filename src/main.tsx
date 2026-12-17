@@ -29,6 +29,8 @@ import {
   X,
 } from 'lucide-react'
 import { History, useHistory, type Panel } from './History'
+import { bindPreviewKeys } from './vim'
+import { SettingsButton, readSettings, type ViewerSettings } from './Settings'
 import { PanelLayout } from './PanelLayout'
 import { Explorer } from './Explorer'
 import { Diagram, GuideMap, RichText, type Actions } from './Visual'
@@ -50,7 +52,8 @@ import {
   type Step,
 } from './model'
 import { submitOnEnter } from './submitOnEnter'
-import { useChat, messages } from './useChat'
+import { useChat } from './useChat'
+import { ModelPicker } from './ModelPicker'
 import './style.css'
 
 const Viewer = lazy(() => import('./Viewer'))
@@ -58,6 +61,7 @@ const icons = [GitFork, Network, BookOpenText]
 const basename = (name: string) => name.split('/').at(-1) || name
 
 function App() {
+  const [settings, change] = useState(readSettings)
   const [current, receive] = useState<Presentation>()
   const [issue, fail] = useState('')
   async function choose() {
@@ -83,7 +87,7 @@ function App() {
     const off = listen('inbox-ready', drain)
     void off.then(drain).catch((e) => fail(String(e)))
     const shortcut = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'o') {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'o' && !document.querySelector('dialog[open]')) {
         e.preventDefault()
         void choose()
       }
@@ -115,6 +119,7 @@ function App() {
           <LockKeyhole />
           읽기 전용
         </span>
+        <SettingsButton settings={settings} change={change} />
         <button className="open" onClick={choose}>
           <FolderOpen />
           {current ? '폴더 변경' : '폴더 열기'}
@@ -127,7 +132,7 @@ function App() {
         </button>
       )}
       {current ? (
-        <Workspace key={current.repo} presentation={current} />
+        <Workspace settings={settings} key={current.repo} presentation={current} />
       ) : (
         <main className="landing">
           <section>
@@ -162,7 +167,13 @@ function App() {
     </>
   )
 }
-function Workspace({ presentation }: { presentation: Presentation }) {
+function Workspace({
+  presentation,
+  settings,
+}: {
+  presentation: Presentation
+  settings: ViewerSettings
+}) {
   const { repo } = presentation
   const [doc, load] = useState<Document | null>(null)
   const [selection, select] = useState<Selection | null>(null)
@@ -317,12 +328,19 @@ function Workspace({ presentation }: { presentation: Presentation }) {
         </div>
         <div className="page" hidden={mode !== 'code'}>
           {doc && markdown && preview ? (
-            <article className="document" key={doc.path} aria-label="Markdown 프리뷰">
+            <article
+              className="document"
+              tabIndex={0}
+              ref={settings.vim ? bindPreviewKeys : undefined}
+              key={doc.path}
+              aria-label="Markdown 프리뷰"
+            >
               <RichText text={doc.content} {...actions} file={doc.path} />
             </article>
           ) : doc ? (
             <Suspense fallback={<p className="hint">코드 읽는 중…</p>}>
               <Viewer
+                settings={settings}
                 doc={doc}
                 onSelect={select}
                 locked={questions.locked}
@@ -369,7 +387,7 @@ function Workspace({ presentation }: { presentation: Presentation }) {
           <button
             className="icon push"
             title="새 대화"
-            disabled={questions.chat.busy}
+            disabled={questions.chat.busy || !!questions.history.refreshing}
             onClick={() => {
               switchPanel('chat')
               questions.chat.reset()
@@ -391,6 +409,7 @@ function Workspace({ presentation }: { presentation: Presentation }) {
             repo={repo}
             doc={doc}
             history={questions.history}
+            locked={questions.locked}
             openSource={open}
             {...actions}
           />
@@ -471,10 +490,15 @@ function useQuestions(
   showChat: () => void,
 ) {
   const chat = useChat(repo)
-  const history = useHistory(repo, chat.session)
+  const history = useHistory(repo, chat)
   const lastQuestion = useRef('')
   const follow = useRef(true)
-  const locked = !chat.connected || chat.busy || !!chat.problem || chat.session?.status === 'lost'
+  const locked =
+    !!history.refreshing ||
+    !chat.connected ||
+    chat.busy ||
+    !!chat.problem ||
+    chat.session?.status === 'lost'
   function send(question: string, selection: Selection | null, detached = false, wiki?: string) {
     if (locked || !question.trim()) return false
     follow.current = true
@@ -504,9 +528,9 @@ const QuestionMessage = memo(function QuestionMessage({ sent }: { sent: string }
           {truncated && <small>앞 16,000자만 첨부됨</small>}
         </details>
       )}
-      {question === wikiTemplate ? (
+      {question.endsWith(wikiTemplate) ? (
         <details>
-          <summary>코드 위키 만들기</summary>
+          <summary>{question === wikiTemplate ? '코드 위키 만들기' : '코드 위키 갱신'}</summary>
           {question}
         </details>
       ) : (
@@ -542,7 +566,8 @@ function Chat({
   const [draft, write] = useState('')
   const [detached, detach] = useState(false)
   useEffect(() => {
-    if (chat.problem && lastQuestion.current) write((old) => old || lastQuestion.current)
+    if (chat.problem && !questions.history.refreshing && lastQuestion.current)
+      write((old) => old || lastQuestion.current)
   }, [chat.problem])
 
   const input = useRef<HTMLTextAreaElement>(null)
@@ -555,7 +580,7 @@ function Chat({
     follow.current = true
   }, [current])
   const code = detached ? undefined : context(doc, selection)
-  const rows = messages(chat.session)
+  const rows = chat.rows
   useEffect(() => {
     if (visible && follow.current && thread.current && (rows.length || chat.pending))
       thread.current.scrollTop = thread.current.scrollHeight
@@ -605,10 +630,13 @@ function Chat({
         )}
         {rows.map((r, i) =>
           r.role === 'user' ? (
-            <QuestionMessage key={r.key} sent={r.text} />
+            <div key={r.key}>
+              {r.fresh && <p className="hint">여기부터 이전 맥락 없이 새 대화를 시작했습니다.</p>}
+              <QuestionMessage sent={r.text} />
+            </div>
           ) : (
             <article className="answer" key={r.key}>
-              <b>Codex</b>
+              <b>Codex{r.modelId && ' · ' + r.modelId}</b>
               <RichText text={r.text} streaming={chat.busy && i === rows.length - 1} {...actions} />
               {(!chat.busy || i < rows.length - 1) && r.text.trim() && (
                 <button className="link" onClick={() => mapAnswer(fromAnswer(r.text))}>
@@ -672,6 +700,13 @@ function Chat({
             placeholder="코드에 대해 질문하세요…"
             onKeyDown={(e) => submitOnEnter(e, send)}
           />
+          {chat.changingModel && (
+            <p className="model-hint">
+              {chat.modelId
+                ? '다음 질문부터 모델이 바뀝니다. 대화 재개를 지원하지 않으면 새 대화가 시작됩니다.'
+                : '다음 질문부터 기본 모델로 새 대화를 시작합니다.'}
+            </p>
+          )}
           <div className="foot">
             {selection?.text.trim() && !doc?.hash && !detached ? (
               <button className="wiki-action" disabled={locked} onClick={() => wiki(selection)}>
@@ -679,11 +714,13 @@ function Chat({
                 위키 만들기
               </button>
             ) : (
-              <span>Shift + Enter 줄바꿈</span>
+              <span className="newline-hint">Shift + Enter 줄바꿈</span>
             )}
-            <span className="status" data-on={chat.connected} title={state}>
-              Codex · ACP
-            </span>
+            <ModelPicker
+              chat={chat}
+              status={state}
+              disabled={chat.busy || !!questions.history.refreshing || !chat.connected}
+            />
             {chat.busy ? (
               <button className="send" title="응답 중단" onClick={chat.stop}>
                 <Square />

@@ -47,7 +47,7 @@ test('show the originally attached lines and preserve multiline questions', () =
   expect(readPrompt('이전 질문')).toEqual({ question: '이전 질문' })
 })
 
-import { documentLink, isMarkdown, wikiTitle } from './model'
+import { documentLink, isMarkdown, wikiTitle, wikiDefinition, wikiRefreshPrompt } from './model'
 test('resolve repository-local links relative to the Markdown document', () => {
   expect(isMarkdown('docs/Readme.MD')).toBe(true)
   expect(isMarkdown('docs/file.markdown')).toBe(true)
@@ -68,4 +68,25 @@ test('use a short symbol name as the wiki title without copying the selected cod
   expect(title('async function hello() { return 1 }')).toBe('hello')
   expect(title('단어')).toBe('단어')
   expect(title('return someValue;')).toBe('코드 위키')
+})
+
+test('refresh uses the current source and treats stale lines as a hint only', () => {
+  const doc = { path: 'lib.ts', start: 27, end: 30, content: 'export function run() {}' }
+  const sent = readPrompt(wikiRefreshPrompt(doc, 'run'))
+  expect(sent.label).toBe('lib.ts')
+  expect(sent.excerpt).toBe(doc.content)
+  expect(sent.question).toContain('lib.ts#L27-L30')
+  expect(sent.question).toContain('run')
+  expect(wikiDefinition('[정의](lib.ts#L1-L2)', doc.path, 2)).toEqual({
+    path: doc.path,
+    start: 1,
+    end: 2,
+  })
+  for (const answer of [
+    '답변 중단',
+    '[정의](lib.ts#L3)',
+    '[다른 파일](other.ts#L1) [사용](lib.ts#L1)',
+  ]) {
+    expect(wikiDefinition(answer, doc.path, 2)).toBeUndefined()
+  }
 })

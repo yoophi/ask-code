@@ -43,6 +43,23 @@ fn main() {
         .manage(repository::Workspace::default())
         .manage(bridge::Inbox::default())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            if let Some(menu) = app.menu() {
+                use tauri::menu::{MenuItem, MenuItemKind, PredefinedMenuItem};
+                use tauri::Emitter;
+
+                if let Some(MenuItemKind::Submenu(application)) = menu.items()?.first() {
+                    let settings =
+                        MenuItem::with_id(app, "settings", "설정…", true, Some("Cmd+Comma"))?;
+                    application
+                        .insert_items(&[&settings, &PredefinedMenuItem::separator(app)?], 2)?;
+                    app.on_menu_event(|app, event| {
+                        if event.id() == "settings" {
+                            let _ = app.emit("open-settings", ());
+                        }
+                    });
+                }
+            }
             app.manage(agent::Desktop::new(app.handle())?);
             bridge::listen(app.handle().clone()).map_err(std::io::Error::other)?;
             Ok(())
@@ -59,6 +76,7 @@ fn main() {
             history::delete_turn,
             bridge::receive,
             agent::agent_connection,
+            agent::cached_codex_models,
             repository::choose_folder,
             repository::entries,
             repository::source,

@@ -15,6 +15,8 @@ use uuid::Uuid;
 pub struct Metadata {
     id: Uuid,
     asked_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    updated_at: Option<u64>,
     question: String,
     path: Option<String>,
     hash: Option<String>,
@@ -139,6 +141,7 @@ mod tests {
             meta: Metadata {
                 id: Uuid::new_v4(),
                 asked_at: 3,
+                updated_at: None,
                 question: "질문\n---\n\n내용".into(),
                 path: Some("a.ts".into()),
                 hash: None,
@@ -152,8 +155,12 @@ mod tests {
         save(&a, &turn).unwrap();
         assert_eq!(list(&a).unwrap()[0], turn);
         turn.meta.complete = true;
+        turn.meta.updated_at = Some(5);
         turn.answer = "## 호출부\n\n---\n\n[정의](a.ts#L2)".into();
         save(&a, &turn).unwrap();
+        let refreshed = list(&a).unwrap();
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(refreshed[0], turn);
         let path = file(&a, 3, turn.meta.id);
         assert!(fs::read_to_string(&path).unwrap().ends_with(&turn.answer));
         turn.meta.asked_at = 2;

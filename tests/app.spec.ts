@@ -1,10 +1,8 @@
+import { startHost } from './host'
 import { test, expect } from '@playwright/test'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { resolve } from 'node:path'
-import { createInterface } from 'node:readline'
 
 test('walkthrough, diagram, code selection, real Workbench with a local ACP fixture, Git', async ({
   page,
@@ -21,26 +19,9 @@ test('walkthrough, diagram, code selection, real Workbench with a local ACP fixt
       },
     ]),
   )
-  const host = spawn('vendor/agentic-workspace/target/debug/examples/http_test_host', [], {
-    env: {
-      ...process.env,
-      ACP_AGENT_CATALOG_PATH: catalog,
-      HOST_USE_ACP_ENGINE: '1',
-      HOST_ALLOWED_ORIGINS: 'http://localhost:1426',
-      HOST_JOURNAL_CAPACITY: '1000',
-    },
-  })
-  host.stderr.on('data', () => {})
+  const host = await startHost(page, catalog)
+  const { connection, workDir, prompts } = host
   try {
-    const [handshake] = await once(createInterface({ input: host.stdout }), 'line')
-    const { baseUrl, tokens, workDir } = JSON.parse(handshake)
-    const connection = {
-      baseUrl,
-      token: tokens.windowA,
-      expiresAt: new Date(Date.now() + 3600000).toISOString(),
-      incarnation: 'inc-1',
-    }
-    const prompts: string[] = []
     await page.addInitScript(
       ({ connection, workDir }) => {
         const records = new Map<string, { id: string; askedAt: number }>()
@@ -92,6 +73,9 @@ test('walkthrough, diagram, code selection, real Workbench with a local ACP fixt
                 case 'source':
                   if (args.path === 'README.md')
                     return '# 프로젝트 소개\n\n| 입력 | 출력 |\n|---|---|\n| 이름 | 인사 |\n\n```mermaid\nflowchart LR\nA[입력] --> B[출력]\n```\n\n[소스 열기](./src/main.ts#L3)'
+                  if (sessionStorage.getItem('missing')) throw Error('파일 없음')
+                  if (sessionStorage.getItem('changed') && args.path === 'src/main.ts')
+                    return '// changed\nconst greeting = "hi"\nconsole.log(greeting)\nfunction hello() {return greeting.toUpperCase()}\nhello()'
                   return 'const greeting = "hello"\nconsole.log(greeting)\nfunction hello() {return greeting}\nhello()'
                 case 'commits':
                   return [{ hash: 'abc1234', subject: '최초 커밋', date: '2026-01-01', author: 'test' }]
@@ -106,12 +90,6 @@ test('walkthrough, diagram, code selection, real Workbench with a local ACP fixt
       },
       { connection, workDir },
     )
-    page.on('request', (req) => {
-      if (req.method() === 'POST' && req.postData()) {
-        const body = req.postDataJSON()
-        if (body.operation === 'run.sendPrompt') prompts.push(body.input.prompt)
-      }
-    })
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
     await page.goto('/')
@@ -134,6 +112,7 @@ test('walkthrough, diagram, code selection, real Workbench with a local ACP fixt
     await page.getByTitle('질문 보내기').click()
     await expect(page.locator('.answer')).toContainText('응답 1')
     const chart = page.locator('.answer .preview img')
+    await expect(page.getByLabel('ACP 모델', { exact: true })).toBeDisabled()
     // A valid graph prefix must not render during a pause before the closing fence.
     await page.waitForTimeout(600)
     await expect(chart).toHaveCount(0)
@@ -228,6 +207,45 @@ test('walkthrough, diagram, code selection, real Workbench with a local ACP fixt
     await page.locator('.saved-answer .markdown .ref').last().click()
     await expect(page.locator('.attach')).toContainText('#L4')
     await page.screenshot({ path: info.outputPath('wiki.png') })
+    // Stored wikis must be refreshable even without the original chat session.
+    await page.getByTitle('새 대화').click()
+    await page.getByRole('button', { name: '코드 위키', exact: true }).click()
+    await page.locator('.archive-list button').click()
+    const refresh = page.getByTitle('최신 코드로 위키 갱신')
+    const article = page.locator('.saved-answer')
+    await page.evaluate(() => sessionStorage.setItem('changed', '1'))
+    await refresh.click()
+    await expect(refresh).toBeDisabled()
+    await expect(page.getByTitle('기록 삭제')).toBeDisabled()
+    await expect(page.locator('.answer').last()).toContainText('대문자 인사말')
+    await expect(article).not.toContainText('대문자')
+    await expect(article).toContainText('인사말을 읽고 반환합니다')
+    expect(prompts[5]).toContain('위키를 갱신')
+    expect(prompts[5]).toContain('greeting.toUpperCase()')
+    expect(prompts[5]).toContain('src/main.ts#L3')
+    expect(prompts[5]).not.toContain('walkthrough')
+    writeFileSync(resolve(temp, 'refresh'), '')
+    await expect(article).toContainText('대문자로 변환합니다')
+    await expect(article.locator('img')).toBeVisible()
+    await expect(article.locator('.wiki-date')).toContainText('갱신')
+    await expect(article.locator('> .ref')).toHaveText('src/main.ts#L4')
+    await article.locator('.markdown .ref').last().click()
+    await expect(page.locator('.attach')).toContainText('#L5')
+    await page.screenshot({ path: info.outputPath('wiki-refreshed.png') })
+    // A refusal and a missing source must both leave the last good wiki intact.
+    await refresh.click()
+    const failure = page.getByRole('alert').filter({ hasText: '기존 문서를 유지했습니다' })
+    await expect(failure).toContainText('정의 위치')
+    await failure.click()
+    await page.evaluate(() => sessionStorage.setItem('missing', '1'))
+    await refresh.click()
+    await expect(failure).toContainText('파일 없음')
+    await failure.click()
+    await page.evaluate(() => sessionStorage.removeItem('missing'))
+    await page.getByRole('button', { name: '목록', exact: true }).click()
+    await expect(page.locator('.archive-list button')).toHaveCount(1)
+    await page.locator('.archive-list button').click()
+    await expect(article).toContainText('대문자로 변환합니다')
     await page.getByTitle('현재 파일 질문 이력').click()
     await expect(page.locator('.archive-list button')).toHaveCount(5)
     await page.getByLabel('이력 검색').fill('후속 설명')
@@ -235,7 +253,7 @@ test('walkthrough, diagram, code selection, real Workbench with a local ACP fixt
     await page.locator('.archive-list button').click()
     await expect(page.locator('.saved-answer .preview img')).toBeVisible()
     await page.getByTitle('기록 삭제').click()
-    await page.getByText('취소', { exact: true }).click()
+    await page.getByRole('button', { name: '취소', exact: true }).click()
     await page.getByTitle('기록 삭제').click()
     await page.getByText('영구 삭제', { exact: true }).click()
     await expect(page.locator('.archive-list button')).toHaveCount(0)
@@ -262,13 +280,13 @@ test('walkthrough, diagram, code selection, real Workbench with a local ACP fixt
     await page.getByTitle('댓글 보내기').click()
     await expect(page.getByRole('status')).toContainText('읽기 전용 모드를 확인할 수 없어')
     await expect(page.getByLabel('질문', { exact: true })).toHaveValue('권한 확인')
-    expect(prompts).toHaveLength(5)
+    expect(prompts).toHaveLength(7)
     await page.getByRole('button', { name: '질문 이력', exact: true }).click()
     await expect(page.locator('.archive-list button')).toHaveCount(4)
     await expect(page.locator('.archive-list')).not.toContainText('권한 확인')
     expect(errors).toEqual([])
   } finally {
-    host.stdin.end()
+    host.stop()
     rmSync(temp, { recursive: true, force: true })
   }
 })

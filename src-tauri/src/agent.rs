@@ -101,3 +101,69 @@ pub fn server_executable() -> std::path::PathBuf {
         discovered
     }
 }
+
+#[derive(serde::Serialize)]
+pub struct ModelOption {
+    id: String,
+    label: String,
+}
+
+// Workbench's model discovery can be unavailable even when the ACP process works.
+// Only expose the picker fields, never account metadata or model instructions.
+fn cached_models(dir: &Path) -> Option<Vec<ModelOption>> {
+    let dir = crate::repository::root(dir).ok()?;
+    let data = crate::repository::read(&dir, "models_cache.json").ok()?;
+    let cache: serde_json::Value = serde_json::from_str(&data).ok()?;
+    let models = cache.get("models")?.as_array()?;
+    let mut seen = HashSet::new();
+    Some(
+        models
+            .iter()
+            .filter(|m| m["visibility"] == "list")
+            .filter_map(|m| {
+                let id = m["slug"].as_str()?.trim();
+                if id.is_empty() || !seen.insert(id) {
+                    return None;
+                }
+                Some(ModelOption {
+                    id: id.to_owned(),
+                    label: m["display_name"].as_str().unwrap_or(id).to_owned(),
+                })
+            })
+            .collect(),
+    )
+}
+
+#[tauri::command]
+pub async fn cached_codex_models(app: AppHandle) -> Vec<ModelOption> {
+    let dir = std::env::var_os("CODEX_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| app.path().home_dir().ok().map(|p| p.join(".codex")));
+    dir.and_then(|p| cached_models(&p)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_catalog_only_returns_distinct_listed_model_ids_and_labels() {
+        let dir = tempfile::tempdir_in(".").unwrap();
+        let path = dir.path().join("models_cache.json");
+        std::fs::write(&path, "broken").unwrap();
+        assert!(cached_models(dir.path()).is_none());
+        std::fs::write(
+            &path,
+            r#"{"identity":"ignored","models":[
+            {"slug":"a","display_name":"Alpha","visibility":"list","instructions":"ignored"},
+            {"slug":"a","visibility":"list"}, {"slug":"b","visibility":"hide"},
+            {"slug":"c","visibility":"list"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(cached_models(dir.path())).unwrap(),
+            serde_json::json!([{"id":"a","label":"Alpha"},{"id":"c","label":"c"}])
+        );
+    }
+}
